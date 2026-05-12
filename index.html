@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Spider Robot Simulator</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#0a0a1a;color:#00ffcc;font-family:'Courier New',monospace;overflow:hidden}
+  #container{position:relative;width:100vw;height:100vh}
+  canvas#robotCanvas{width:100%;height:100%;display:block}
+  .panel{position:absolute;background:#00112299;border:1px solid #00ffcc44;
+         border-radius:8px;padding:12px;backdrop-filter:blur(4px)}
+  #ui{top:16px;left:16px}
+  #ui h1{font-size:20px;color:#00ffcc;text-shadow:0 0 12px #00ffcc88}
+  #ui p{font-size:11px;color:#88ffdd;margin-top:2px}
+  .badge{display:inline-block;background:#00ffcc22;border:1px solid #00ffcc55;
+         padding:2px 10px;border-radius:12px;font-size:10px;color:#00ffcc;margin-top:6px}
+  #debug{top:16px;right:16px;min-width:200px;font-size:11px;line-height:2}
+  .drow{display:flex;justify-content:space-between;gap:20px}
+  .dval{color:#ffcc00}
+  .gesture-badge{text-align:center;margin-top:6px;padding:4px 12px;
+                 background:#ffcc0022;border:1px solid #ffcc0066;
+                 border-radius:20px;color:#ffcc00;font-size:12px;letter-spacing:1px}
+  #barPanel{bottom:80px;right:16px;min-width:180px}
+  .bar-label{font-size:10px;color:#88ffdd;margin-bottom:2px}
+  .bar-track{background:#001a2e;border-radius:3px;height:8px;margin-bottom:8px;overflow:hidden}
+  .bar-fill{height:100%;border-radius:3px;transition:width 0.12s,background 0.2s}
+  #controls{bottom:16px;left:16px;display:flex;gap:8px}
+  .btn{background:#001a2e;border:1px solid #00ffcc;color:#00ffcc;
+       padding:8px 16px;cursor:pointer;border-radius:4px;
+       font-family:'Courier New',monospace;font-size:12px;transition:all 0.2s}
+  .btn:hover{background:#00ffcc22}
+  .btn.on{background:#00ffcc33;box-shadow:0 0 8px #00ffcc66}
+  #connStatus{bottom:16px;right:16px;font-size:11px;text-align:right}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;
+       background:#ff4444;margin-right:6px;transition:background 0.3s}
+  .dot.live{background:#00ffcc;box-shadow:0 0 6px #00ffcc}
+  #gestureLog{bottom:80px;left:16px;min-width:200px;font-size:11px;max-height:100px;overflow:hidden}
+  .log-entry{color:#66ddbb;opacity:0.8;line-height:1.6}
+  .log-entry.new{color:#ffcc00;opacity:1}
+  #gestureLegend{top:50%;left:16px;transform:translateY(-50%);font-size:10px;
+                 line-height:1.9;color:#66ddbb}
+  #gestureLegend b{color:#00ffcc}
+</style>
+</head>
+<body>
+<div id="container">
+  <canvas id="robotCanvas"></canvas>
+  <div class="panel" id="ui">
+    <h1>🕷️ SPIDER ROBOT</h1>
+    <p>Machine Vision · Python + MediaPipe</p>
+    <div class="badge">LinkedIn Project Demo</div>
+  </div>
+  <div class="panel" id="debug">
+    <div class="drow"><span>Body Height</span><span class="dval" id="dH">0.00</span></div>
+    <div class="drow"><span>Body Tilt</span>  <span class="dval" id="dT">0.00</span></div>
+    <div class="drow"><span>Body Roll</span>  <span class="dval" id="dR">0.00</span></div>
+    <div class="drow"><span>Walk Speed</span> <span class="dval" id="dS">0.00</span></div>
+    <div class="drow"><span>Turn Dir</span>   <span class="dval" id="dD">0.00</span></div>
+    <div class="drow"><span>Vision FPS</span> <span class="dval" id="dF">—</span></div>
+    <div class="gesture-badge" id="dG">idle</div>
+  </div>
+  <div class="panel" id="barPanel">
+    <div class="bar-label">WALK SPEED</div>
+    <div class="bar-track"><div class="bar-fill" id="bSpeed" style="width:0%;background:#00ffcc"></div></div>
+    <div class="bar-label">BODY HEIGHT</div>
+    <div class="bar-track"><div class="bar-fill" id="bHeight" style="width:50%;background:#0088ff"></div></div>
+    <div class="bar-label">TURN</div>
+    <div class="bar-track"><div class="bar-fill" id="bTurn" style="width:50%;background:#ffcc00"></div></div>
+  </div>
+  <div class="panel" id="gestureLegend">
+    <div><b>🤚 </b> One hand open        → Walk Forward</div>
+    <div><b>✊ </b> One fist straight     → Walk Backward</div>
+    <div><b>✊←</b> Fist bent left        → Turn Left</div>
+    <div><b>✊→</b> Fist bent right       → Turn Right</div>
+    <div><b>🤚🤚</b> Both hands open     → Circular Spin</div>
+    <div><b>✊✊</b> Both fists closed    → Back Flip</div>
+    <div><b>🚫 </b> No hands shown       → Idle</div>
+  </div>
+  <div class="panel" id="gestureLog">
+    <div class="log-entry">Waiting for Python server…</div>
+  </div>
+  <div id="controls">
+    <button class="btn on" id="btnDemo" onclick="toggleDemo()">🔁 Demo: ON</button>
+    <button class="btn" onclick="resetRobot()">🔄 Reset</button>
+    <button class="btn" onclick="connectWS()">🔌 Reconnect</button>
+  </div>
+  <div id="connStatus">
+    <span class="dot" id="wsDot"></span>
+    <span id="wsLabel">Disconnected</span><br>
+    <span style="color:#445;font-size:10px">ws://127.0.0.1:8000/ws</span>
+  </div>
+</div>
+
+<!-- Three.js local file -->
+<script src="three.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════
+//  SCENE SETUP
+// ═══════════════════════════════════════════════════════
+const canvas   = document.getElementById('robotCanvas');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.setClearColor(0x0a0a1a);
+
+const scene  = new THREE.Scene();
+const cam    = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 500);
+cam.position.set(0, 5, 10);
+cam.lookAt(0, 0, 0);
+
+scene.fog = new THREE.FogExp2(0x0a0a1a, 0.04);
+
+// Lights
+scene.add(new THREE.AmbientLight(0x112233, 0.9));
+const sun = new THREE.DirectionalLight(0x00ffcc, 1.4);
+sun.position.set(6, 12, 6);
+sun.castShadow = true;
+scene.add(sun);
+
+const pt1 = new THREE.PointLight(0x0044ff, 1.8, 25);
+pt1.position.set(-4, 4, -4);
+scene.add(pt1);
+
+const pt2 = new THREE.PointLight(0xff6600, 0.6, 20);
+pt2.position.set(0, -2, -6);
+scene.add(pt2);
+
+// Grid
+scene.add(new THREE.GridHelper(30, 30, 0x003322, 0x001a11));
+
+// Ground
+const groundMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(30, 30),
+  new THREE.MeshPhongMaterial({color:0x060f0a, transparent:true, opacity:0.6})
+);
+groundMesh.rotation.x = -Math.PI / 2;
+groundMesh.position.y = -0.01;
+groundMesh.receiveShadow = true;
+scene.add(groundMesh);
+
+// ═══════════════════════════════════════════════════════
+//  MATERIALS
+// ═══════════════════════════════════════════════════════
+const M = {
+  body : new THREE.MeshPhongMaterial({color:0x00ffcc, emissive:0x003322, shininess:90}),
+  leg  : new THREE.MeshPhongMaterial({color:0x0088aa, emissive:0x001122, shininess:60}),
+  joint: new THREE.MeshPhongMaterial({color:0xffcc00, emissive:0x332200, shininess:120}),
+  eye  : new THREE.MeshPhongMaterial({color:0xff2200, emissive:0xcc0000, shininess:200}),
+  panel: new THREE.MeshPhongMaterial({color:0x004455, emissive:0x001122, shininess:40}),
+};
+
+// ═══════════════════════════════════════════════════════
+//  ROBOT BODY
+// ═══════════════════════════════════════════════════════
+const robot = new THREE.Group();
+scene.add(robot);
+
+// Abdomen
+const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.9,1.1,0.55,8), M.body);
+abdomen.castShadow = true;
+robot.add(abdomen);
+
+// Thorax
+const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.6,8,8), M.body);
+thorax.position.set(0, 0.4, 0.5);
+thorax.castShadow = true;
+robot.add(thorax);
+
+// Head group
+const headNode = new THREE.Group();
+headNode.position.set(0, 0.6, 1.0);
+robot.add(headNode);
+headNode.add(new THREE.Mesh(new THREE.SphereGeometry(0.35,8,8), M.body));
+
+// Eyes
+[-0.15, 0.15].forEach(x => {
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.09,6,6), M.eye);
+  eye.position.set(x, 0.05, 0.32);
+  headNode.add(eye);
+});
+
+// Chest panel
+const chest = new THREE.Mesh(new THREE.BoxGeometry(0.7,0.3,0.25), M.panel);
+chest.position.set(0, 0.1, 0.65);
+robot.add(chest);
+
+// ═══════════════════════════════════════════════════════
+//  LEGS (8 legs)
+// ═══════════════════════════════════════════════════════
+const legs = [];
+
+function buildLeg(side, row) {
+  const pivot = new THREE.Group();
+  pivot.position.set(side * 0.85, 0, (row - 1.5) * 0.5);
+  robot.add(pivot);
+
+  const upper = new THREE.Group();
+  pivot.add(upper);
+
+  const uMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.05,1.1,6), M.leg);
+  uMesh.position.set(0, -0.55, 0);
+  upper.add(uMesh);
+
+  const hipJoint = new THREE.Mesh(new THREE.SphereGeometry(0.1,6,6), M.joint);
+  upper.add(hipJoint);
+
+  const kneePivot = new THREE.Group();
+  kneePivot.position.set(0, -1.1, 0);
+  upper.add(kneePivot);
+
+  const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.09,6,6), M.joint);
+  kneePivot.add(kneeJoint);
+
+  const lower = new THREE.Group();
+  kneePivot.add(lower);
+
+  const lMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.03,1.0,6), M.leg);
+  lMesh.position.set(0, -0.5, 0);
+  lower.add(lMesh);
+
+  const foot = new THREE.Mesh(new THREE.SphereGeometry(0.07,6,6), M.joint);
+  foot.position.set(0, -1.0, 0);
+  lower.add(foot);
+
+  upper.rotation.z = side * 0.65;
+  upper.rotation.x = 0.2;
+  lower.rotation.x = 0.55;
+
+  legs.push({pivot, upper, lower, side, row});
+}
+
+for (let s of [-1, 1]) {
+  for (let r = 0; r < 4; r++) {
+    buildLeg(s, r);
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+//  ROBOT STATE
+// ═══════════════════════════════════════════════════════
+const RS = {
+  height:0, tilt:0, roll:0, walkPhase:0, speed:0,
+  tH:0, tT:0, tR:0, tS:0, turnDir:0,
+  backflip:false, backflipPhase:0,
+  circular:false, circularAngle:0,
+  gesture:'idle'
+};
+
+function applyCmd(c) {
+  RS.tH       = c.body_height;
+  RS.tT       = c.body_tilt;
+  RS.tR       = c.body_roll;
+  RS.tS       = c.walk_speed;
+  RS.turnDir  = c.turn_direction;
+  RS.backflip = c.backflip || false;
+  RS.circular = c.circular || false;
+  RS.gesture  = c.gesture  || 'idle';
+}
+
+// ═══════════════════════════════════════════════════════
+//  DEMO MODE
+// ═══════════════════════════════════════════════════════
+let demoMode = true;
+let demoTime = 0;
+
+function updateDemo(dt) {
+  demoTime += dt;
+  const t = demoTime;
+  RS.tH      = Math.sin(t * 0.7) * 0.6;
+  RS.tT      = Math.sin(t * 0.4) * 0.3;
+  RS.tR      = Math.sin(t * 0.6 + 1) * 0.25;
+  RS.tS      = 0.5 + Math.sin(t * 0.3) * 0.3;
+  RS.turnDir = Math.sin(t * 0.25) * 0.5;
+}
+
+// ═══════════════════════════════════════════════════════
+//  ANIMATION LOOP
+// ═══════════════════════════════════════════════════════
+let last   = performance.now();
+let camYaw = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt  = Math.min((now - last) / 1000, 0.05);
+  last = now;
+
+  if (demoMode) updateDemo(dt);
+
+  const k = Math.min(1, 5 * dt);
+  RS.height += (RS.tH - RS.height) * k;
+  RS.tilt   += (RS.tT - RS.tilt)   * k;
+  RS.roll   += (RS.tR - RS.roll)   * k;
+  RS.speed  += (RS.tS - RS.speed)  * k;
+
+  if (RS.speed > 0.05) RS.walkPhase += dt * RS.speed * 4;
+
+  // ── BACKFLIP animation ───────────────────────────────
+  if (RS.backflip || RS.gesture === 'backflip') {
+    RS.backflipPhase += dt * 4.0;
+    // Full rotation on X axis
+    robot.rotation.x = RS.backflipPhase;
+    // Rise up then come back
+    robot.position.y = Math.max(0, Math.sin(RS.backflipPhase) * 2.5);
+    robot.position.z = -RS.backflipPhase * 0.3;
+    // Legs splay out during flip
+    legs.forEach((leg, i) => {
+      leg.upper.rotation.x = 0.2 + Math.sin(RS.backflipPhase * 2 + i) * 0.8;
+      leg.upper.rotation.z = leg.side * (0.65 + Math.cos(RS.backflipPhase) * 0.4);
+      leg.lower.rotation.x = 0.55 + Math.sin(RS.backflipPhase + i * 0.5) * 0.5;
+    });
+    // Reset after full flip
+    if (RS.backflipPhase > Math.PI * 2) {
+      RS.backflipPhase = 0;
+      robot.rotation.x = 0;
+      robot.position.z = 0;
+    }
+
+  // ── CIRCULAR ROTATION animation ──────────────────────
+  } else if (RS.circular || RS.gesture === 'circular_rotation') {
+    RS.circularAngle += dt * 2.5;
+    // Robot orbits in a circle
+    robot.position.x = Math.sin(RS.circularAngle) * 2.0;
+    robot.position.z = Math.cos(RS.circularAngle) * 2.0;
+    robot.position.y = RS.height * 0.7 + Math.sin(RS.circularAngle * 2) * 0.2;
+    // Always face the direction of travel (tangent)
+    robot.rotation.y = RS.circularAngle + Math.PI / 2;
+    RS.walkPhase += dt * 3.5;
+    // Legs walk normally
+    legs.forEach((leg, i) => {
+      const phase = RS.walkPhase + i * (Math.PI / 4);
+      const alt   = i % 2 === 0 ? 0 : Math.PI;
+      const lift  = Math.max(0, Math.sin(phase + alt)) * 0.4;
+      const swing = Math.sin(phase + alt) * 0.18;
+      leg.upper.rotation.x = 0.2 + lift * 0.9;
+      leg.upper.rotation.z = leg.side * (0.65 + swing);
+      leg.lower.rotation.x = 0.55 + lift * 0.7;
+    });
+
+  // ── WALK BACKWARD ────────────────────────────────────
+  } else if (RS.gesture === 'walk_backward') {
+    robot.position.y  = RS.height * 0.7;
+    robot.rotation.z  = RS.tilt * 0.35;
+    robot.rotation.x  = -0.2;   // lean back
+    robot.rotation.y += dt * RS.turnDir * 0.8;
+    RS.walkPhase -= dt * RS.speed * 4;  // reverse walk phase
+    legs.forEach((leg, i) => {
+      const phase = RS.walkPhase + i * (Math.PI / 4);
+      const alt   = i % 2 === 0 ? 0 : Math.PI;
+      const lift  = Math.max(0, Math.sin(phase + alt)) * 0.4 * RS.speed;
+      const swing = Math.sin(phase + alt) * 0.18 * RS.speed;
+      leg.upper.rotation.x = 0.2 + lift * 0.9;
+      leg.upper.rotation.z = leg.side * (0.65 + swing);
+      leg.lower.rotation.x = 0.55 + lift * 0.7;
+      leg.pivot.rotation.y = RS.tilt * leg.side * 0.2;
+    });
+
+  // ── NORMAL movement ───────────────────────────────────
+  } else {
+    robot.position.x  = 0;
+    robot.position.y  = RS.height * 0.7;
+    robot.position.z  = 0;
+    robot.rotation.z  = RS.tilt  * 0.35;
+    robot.rotation.x  = RS.roll  * 0.25;
+    robot.rotation.y += dt * RS.turnDir * 0.8;
+
+    headNode.rotation.x = Math.sin(RS.walkPhase * 0.5) * 0.08;
+
+    legs.forEach((leg, i) => {
+      const phase = RS.walkPhase + i * (Math.PI / 4);
+      const alt   = i % 2 === 0 ? 0 : Math.PI;
+      const lift  = Math.max(0, Math.sin(phase + alt)) * 0.4 * RS.speed;
+      const swing = Math.sin(phase + alt) * 0.18 * RS.speed;
+      leg.upper.rotation.x = 0.2 + lift * 0.9 + RS.roll * leg.side * 0.3;
+      leg.upper.rotation.z = leg.side * (0.65 + swing);
+      leg.lower.rotation.x = 0.55 + lift * 0.7;
+      leg.pivot.rotation.y = RS.tilt * leg.side * 0.2;
+    });
+  }
+
+  // ── Camera ───────────────────────────────────────────
+  camYaw += dt * (demoMode ? 0.18 : 0.06);
+  cam.position.x = Math.sin(camYaw) * 9;
+  cam.position.z = Math.cos(camYaw) * 9;
+  cam.position.y = 5 + RS.height * 0.4;
+  cam.lookAt(robot.position);
+
+  updateBars();
+  renderer.render(scene, cam);
+}
+
+// ═══════════════════════════════════════════════════════
+//  UI
+// ═══════════════════════════════════════════════════════
+function updateBars() {
+  const sp = document.getElementById('bSpeed');
+  const hh = document.getElementById('bHeight');
+  const tt = document.getElementById('bTurn');
+  sp.style.width = (RS.speed * 100).toFixed(1) + '%';
+  sp.style.background = 'hsl(' + (160 + RS.speed * 40) + ',100%,50%)';
+  hh.style.width = ((RS.height + 1) * 50).toFixed(1) + '%';
+  tt.style.width = ((RS.turnDir + 1) * 50).toFixed(1) + '%';
+}
+
+let logEntries = [];
+function logGesture(g) {
+  if (logEntries[0] === g) return;
+  logEntries.unshift(g);
+  if (logEntries.length > 4) logEntries.pop();
+  const el = document.getElementById('gestureLog');
+  el.innerHTML = logEntries.map((e, i) =>
+    '<div class="log-entry' + (i === 0 ? ' new' : '') + '">' + (i === 0 ? '▶ ' : '  ') + e + '</div>'
+  ).join('');
+}
+
+function toggleDemo() {
+  demoMode = !demoMode;
+  const b = document.getElementById('btnDemo');
+  b.textContent = '🔁 Demo: ' + (demoMode ? 'ON' : 'OFF');
+  b.classList.toggle('on', demoMode);
+  if (!demoMode) { RS.tH = RS.tT = RS.tR = RS.tS = RS.turnDir = 0; }
+}
+
+function resetRobot() {
+  demoTime = 0;
+  RS.height = RS.tilt = RS.roll = RS.speed = 0;
+  robot.rotation.set(0, 0, 0);
+  robot.position.set(0, 0, 0);
+}
+
+window.addEventListener('resize', () => {
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ═══════════════════════════════════════════════════════
+//  WEBSOCKET — FIX: use var to avoid hoisting error
+// ═══════════════════════════════════════════════════════
+var ws = null;
+
+function connectWS() {
+  if (ws) {
+    try { ws.close(); } catch(e) {}
+  }
+  ws = new WebSocket('ws://127.0.0.1:8000/ws');
+
+  ws.onopen = function() {
+    document.getElementById('wsDot').classList.add('live');
+    document.getElementById('wsLabel').textContent = 'Connected';
+    demoMode = false;
+    document.getElementById('btnDemo').textContent = '🔁 Demo: OFF';
+    document.getElementById('btnDemo').classList.remove('on');
+    logGesture('🔌 WebSocket connected');
+  };
+
+  ws.onmessage = function(e) {
+    try {
+      const c = JSON.parse(e.data);
+      applyCmd(c);
+      document.getElementById('dH').textContent = c.body_height.toFixed(2);
+      document.getElementById('dT').textContent = c.body_tilt.toFixed(2);
+      document.getElementById('dR').textContent = c.body_roll.toFixed(2);
+      document.getElementById('dS').textContent = c.walk_speed.toFixed(2);
+      document.getElementById('dD').textContent = c.turn_direction.toFixed(2);
+      document.getElementById('dF').textContent = c.fps;
+      document.getElementById('dG').textContent = c.gesture;
+      logGesture(c.gesture);
+    } catch(err) {}
+  };
+
+  ws.onclose = function() {
+    document.getElementById('wsDot').classList.remove('live');
+    document.getElementById('wsLabel').textContent = 'Disconnected';
+    logGesture('⚠️ Disconnected — retrying...');
+    setTimeout(connectWS, 3000);
+  };
+
+  ws.onerror = function() {
+    logGesture('❌ Cannot reach Python server');
+  };
+}
+
+// Start everything
+animate();
+setTimeout(connectWS, 500);
+</script>
+</body>
+</html>
